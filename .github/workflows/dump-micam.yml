@@ -1,0 +1,201 @@
+name: Dump and Patch MiuiCamera for Tornado
+
+on:
+  workflow_dispatch:
+    inputs:
+      rom_url:
+        description: "Direct URL to HyperOS recovery OTA zip"
+        required: true
+        default: "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.303.0.WPOINXM/tornado_in_global-ota_full-OS3.0.303.0.WPOINXM-user-16.0-96190d6b4e.zip"
+      mode:
+        description: "inspect (diagnostic dump) or extract (run extract-files.py and push)"
+        required: true
+        type: choice
+        options:
+          - extract
+          - inspect
+        default: extract
+      dt_branch:
+        description: "Branch of really-yash/android_device_xiaomi_tornado-micam"
+        required: true
+        default: "lineage-24.0"
+
+permissions:
+  contents: write
+
+env:
+  WORK: /mnt/work
+
+jobs:
+  dump-micam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space and prepare workspace
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo mkdir -p "$WORK" && sudo chown -R "$USER:$USER" "$WORK"
+          mkdir -p "$WORK"/{dl,img,dump,android,inspect}
+          df -h / /mnt
+
+      - name: Install tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2 unzip p7zip-full erofs-utils e2fsprogs llvm patchelf binutils openjdk-21-jre-headless file
+          gh release download --repo ssut/payload-dumper-go --pattern '*linux_amd64.tar.gz' --dir /tmp
+          tar -xzf /tmp/payload-dumper-go*linux_amd64.tar.gz -C /tmp
+          sudo install -m755 "$(find /tmp -name payload-dumper-go -type f | head -1)" /usr/local/bin/payload-dumper-go
+          git config --global user.name "really-yash"
+          git config --global user.email "298648678+really-yash@users.noreply.github.com"
+
+      - name: Download OTA zip and extract partitions
+        run: |
+          aria2c -x16 -s16 -k1M --console-log-level=warn --summary-interval=15 \
+            -d "$WORK/dl" -o rom.zip "${{ inputs.rom_url }}"
+          7z x -y "$WORK/dl/rom.zip" payload.bin -o"$WORK/dl" || unzip -j -o "$WORK/dl/rom.zip" payload.bin -d "$WORK/dl"
+          rm -f "$WORK/dl/rom.zip"
+          payload-dumper-go -c 8 -p product,system,system_ext,vendor -o "$WORK/img" "$WORK/dl/payload.bin"
+          rm -f "$WORK/dl/payload.bin"
+          ls -lh "$WORK/img"
+
+      - name: Unpack product, system, system_ext, and vendor images
+        run: |
+          sudo modprobe erofs || true
+          for part in product system system_ext vendor; do
+            img="$WORK/img/${part}.img"
+            [ -f "$img" ] || continue
+            out="$WORK/dump/${part}"
+            mkdir -p "$out"
+            ftype=$(file -b "$img")
+            echo "$part: $ftype"
+            if echo "$ftype" | grep -qi "EROFS"; then
+              fsck.erofs --extract="$out" "$img"
+            else
+              mnt="$WORK/mnt_${part}"
+              mkdir -p "$mnt"
+              if sudo mount -o loop,ro "$img" "$mnt" 2>/dev/null; then
+                sudo cp -a "$mnt"/. "$out"/
+                sudo umount "$mnt"
+                sudo chown -R "$USER:$USER" "$out"
+              else
+                7z x -y "$img" -o"$out" || true
+              fi
+            fi
+            rm -f "$img"
+          done
+          df -h / /mnt
+
+      - name: Inspect MiuiCamera APK and libraries (inspect mode)
+        if: ${{ inputs.mode == 'inspect' }}
+        run: |
+          git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_prebuilts_extract-tools.git "$WORK/prebuilts_ext"
+          git clone --depth=1 -b lineage-24.0 https://github.com/really-yash/android_vendor_xiaomi_tornado.git "$WORK/vendor_tornado"
+          git clone --depth=1 -b mist https://github.com/really-yash/android_device_xiaomi_tornado.git "$WORK/dt_tornado"
+
+          OUT="$WORK/inspect"
+          {
+            echo "=== MiuiCamera APK locations ==="
+            find "$WORK/dump" -iname "*MiuiCamera*" -o -iname "*Camera*.apk"
+            echo "=== Camera/Xiaomi/Algo/ISPHAL libs in dump ==="
+            find "$WORK/dump" -type f \( -iname "*camera*.so" -o -iname "*xiaomi*.so" -o -iname "*mialgo*.so" -o -iname "*morpho*.so" -o -iname "*anc*.so" -o -iname "*mpbase*.so" -o -iname "*isphal*.so" -o -iname "*mtkisp*.so" -o -iname "*campostproc*.so" -o -iname "*truesight*.so" \) | sort
+            echo "=== Existing camera libs in android_vendor_xiaomi_tornado ==="
+            find "$WORK/vendor_tornado/proprietary" -type f \( -iname "*xiaomi*.so" -o -iname "*mialgo*.so" -o -iname "*morpho*.so" -o -iname "*anc*.so" -o -iname "*mpbase*.so" -o -iname "*isphal*.so" -o -iname "*mtkisp*.so" \) | sort
+          } > "$OUT/inventory.txt"
+
+          {
+            echo "=== readelf -d on system_ext & key vendor libs ==="
+            for f in \
+              $(find "$WORK/dump/system_ext" -type f \( -iname "*camera*xiaomi*.so" -o -iname "*mtkisp*.so" -o -iname "*isphal*.so" -o -iname "*campostproc*.so" -o -iname "*micam*.so" \)) \
+              $(find "$WORK/dump/vendor" -type f \( -iname "com.xiaomi.plugin*.so" -o -iname "libmialgoengine*.so" -o -iname "libmorpho_ImageRefiner*.so" -o -iname "libTrueSight.so" -o -iname "libcom.xiaomi.pluginutils.so" -o -iname "libanc_single_bokeh*.so" -o -iname "libmpbase.so" \)); do
+              echo "--- $f ---"
+              readelf -d "$f" | grep -E "NEEDED|SONAME" || true
+            done
+            echo "=== Check RefBaseD2Ev in libmialgoengine* ==="
+            for f in $(find "$WORK/dump/vendor" -type f -iname "libmialgoengine*.so"); do
+              echo "--- $f ---"
+              nm -D "$f" | grep -E "RefBase|BnProducerListener" || true
+            done
+            echo "=== Check sig bytes in libcamera_algoup_jni.xiaomi.so ==="
+            for f in $(find "$WORK/dump" -type f -iname "libcamera_algoup_jni.xiaomi.so"); do
+              python3 -c "d=open('$f','rb').read(); print('$f -> 08AD40F9:', d.count(bytes.fromhex('08AD40F9')), '08A940F9:', d.count(bytes.fromhex('08A940F9')))"
+              nm -D "$f" | grep -E "BnProducerListener|onBufferDetached" || true
+            done
+          } > "$OUT/elf_info.txt"
+
+          APK=$(find "$WORK/dump" -type f -name "MiuiCamera.apk" | head -1)
+          echo "Using APK: $APK" >> "$OUT/inventory.txt"
+          java -jar "$WORK/prebuilts_ext/common/apktool/apktool.jar" d -f -o "$WORK/apk_dec" "$APK"
+
+          mkdir -p "$OUT/apk_files"
+          {
+            echo "=== mipmap camera icons ==="
+            find "$WORK/apk_dec/res" -iname "*ic_launcher_camera*" | sort
+            echo "=== smali matches: REVIEW / gallery ==="
+            grep -rn "com.android.camera.action.REVIEW\|com.miui.gallery" "$WORK/apk_dec"/smali* || true
+            echo "=== smali matches: layoutInDisplayCutoutMode / 0x2300 ==="
+            grep -rn "layoutInDisplayCutoutMode\|0x2300" "$WORK/apk_dec"/smali* || true
+            echo "=== smali matches: Camera.smali / CTA / ModDevice / ParallelProcessProvider ==="
+            grep -rn "android.intent.category.APP_GALLERY\|IS_INTERNATIONAL_BUILD\|ro.product.mod_device\|isInternationalBuild" "$WORK/apk_dec"/smali* || true
+            find "$WORK/apk_dec" -iname "Camera.smali" -o -iname "ParallelProcessProvider.smali"
+          } > "$OUT/smali_grep.txt"
+
+          # Copy matched smali files + icon xmls for exact patch authoring
+          for p in $(grep -rhoE "$WORK/apk_dec/smali[^:]+" "$OUT/smali_grep.txt" | sort -u); do
+            rel="${p#$WORK/apk_dec/}"
+            mkdir -p "$OUT/apk_files/$(dirname "$rel")"
+            cp "$p" "$OUT/apk_files/$rel"
+          done
+          for p in $(find "$WORK/apk_dec" -iname "Camera.smali" -o -iname "ParallelProcessProvider.smali" -o -iname "ic_launcher_camera*.xml"); do
+            rel="${p#$WORK/apk_dec/}"
+            mkdir -p "$OUT/apk_files/$(dirname "$rel")"
+            cp "$p" "$OUT/apk_files/$rel"
+          done
+
+      - name: Upload inspect artifact
+        if: ${{ inputs.mode == 'inspect' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: micam-inspect
+          path: /mnt/work/inspect
+          retention-days: 3
+
+      - name: Extract and patch MiuiCamera with extract-utils (extract mode)
+        if: ${{ inputs.mode == 'extract' }}
+        run: |
+          mkdir -p "$WORK/android/prebuilts/jdk/jdk21/linux-x86/bin"
+          mkdir -p "$WORK/android/prebuilts/clang/host/linux-x86/llvm-binutils-stable"
+          ln -sf "$(command -v java)" "$WORK/android/prebuilts/jdk/jdk21/linux-x86/bin/java"
+          ln -sf "$(command -v llvm-objdump)" "$WORK/android/prebuilts/clang/host/linux-x86/llvm-binutils-stable/llvm-objdump"
+          ln -sf "$(command -v llvm-strip)" "$WORK/android/prebuilts/clang/host/linux-x86/llvm-binutils-stable/llvm-strip"
+
+          git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_tools_extract-utils.git "$WORK/android/tools/extract-utils"
+          git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_prebuilts_extract-tools.git "$WORK/android/prebuilts/extract-tools"
+          git clone --depth=1 -b "${{ inputs.dt_branch }}" https://github.com/really-yash/android_device_xiaomi_tornado-micam.git "$WORK/android/device/xiaomi/tornado-micam"
+
+          git lfs install
+          GIT_LFS_SKIP_SMUDGE=1 git clone -b lineage-24.0 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$WORK/android/vendor/xiaomi/tornado-micam"
+
+          rm -rf "$WORK/android/vendor/xiaomi/tornado-micam/proprietary"
+          cd "$WORK/android/device/xiaomi/tornado-micam"
+          ./extract-files.py "$WORK/dump"
+
+          cd "$WORK/android/vendor/xiaomi/tornado-micam"
+          test -f proprietary/system/priv-app/MiuiCamera/MiuiCamera.apk
+          test -f Android.bp
+          test -f tornado-micam-vendor.mk
+          test -f BoardConfigVendor.mk
+
+          cat << 'EOF' > .gitattributes
+          proprietary/system/priv-app/MiuiCamera/MiuiCamera.apk filter=lfs diff=lfs merge=lfs -text
+          EOF
+          git lfs track "proprietary/system/priv-app/MiuiCamera/MiuiCamera.apk" || true
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "tornado-micam: Import and patch MiuiCamera blobs"
+            git push origin HEAD:lineage-24.0
+          fi
