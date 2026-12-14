@@ -137,9 +137,25 @@ jobs:
             echo "=== smali matches: layoutInDisplayCutoutMode / 0x2300 ==="
             grep -rn "layoutInDisplayCutoutMode\|0x2300" "$WORK/apk_dec"/smali* || true
             echo "=== smali matches: Camera.smali / CTA / ModDevice / ParallelProcessProvider ==="
-            grep -rn "android.intent.category.APP_GALLERY\|IS_INTERNATIONAL_BUILD\|ro.product.mod_device\|isInternationalBuild" "$WORK/apk_dec"/smali* || true
-            find "$WORK/apk_dec" -iname "Camera.smali" -o -iname "ParallelProcessProvider.smali"
+            grep -rn "android.intent.category.APP_GALLERY\|IS_INTERNATIONAL_BUILD\|ro.product.mod_device\|isInternationalBuild\|MiuiSettings\|force_fsg_nav_bar\|openVTCamera\|com.xiaomi.camera.cta" "$WORK/apk_dec"/smali* || true
+            find "$WORK/apk_dec" -iname "Camera.smali" -o -iname "ParallelProcessProvider.smali" -o -iname "VirtualCameraReprocessor.smali" -o -iname "ActivityBase\$c.smali"
           } > "$OUT/smali_grep.txt"
+
+          cp "$WORK/apk_dec/AndroidManifest.xml" "$OUT/apk_files/"
+          for extra in \
+            "smali*/te/j.smali" \
+            "smali*/com/xiaomi/camera/cta/requester/*.smali" \
+            "smali*/LW2/b.smali" \
+            "smali*/Lu4/c.smali" \
+            "smali*/com/xiaomi/camera/imagecodec/impl/VirtualCameraReprocessor.smali" \
+            "smali*/com/android/camera/ActivityBase\$c.smali"; do
+            for p in $WORK/apk_dec/$extra; do
+              [ -f "$p" ] || continue
+              rel="${p#$WORK/apk_dec/}"
+              mkdir -p "$OUT/apk_files/$(dirname "$rel")"
+              cp "$p" "$OUT/apk_files/$rel"
+            done
+          done
 
           # Copy matched smali files + icon xmls for exact patch authoring
           for p in $(grep -rhoE "$WORK/apk_dec/smali[^:]+" "$OUT/smali_grep.txt" | sort -u); do
