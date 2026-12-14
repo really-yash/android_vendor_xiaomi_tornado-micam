@@ -4,8 +4,8 @@
 
 soong_namespace {
     imports: [
-        "device/xiaomi/air-micam",
-        "vendor/xiaomi/air",
+        "device/xiaomi/tornado-micam",
+        "vendor/xiaomi/tornado",
     ],
 }
 
@@ -95,14 +95,14 @@ cc_prebuilt_library_shared {
             ],
             shared_libs: [
                 "libgui_shim_miuicamera",
-                "libvndksupport",
+                "libbinder",
                 "libcamera_client",
                 "libcamera_metadata",
-                "libgui",
-                "libbinder",
-                "libutils",
                 "libcutils",
+                "libgui",
                 "liblog",
+                "libutils",
+                "libvndksupport",
                 "libxml2",
                 "libc++",
                 "libc",
@@ -255,37 +255,6 @@ cc_prebuilt_library_shared {
 }
 
 cc_prebuilt_library_shared {
-    name: "com.xiaomi.plugin.morphohdr",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/com.xiaomi.plugin.morphohdr.so",
-            ],
-            shared_libs: [
-                "liblog",
-                "libutils",
-                "libcutils",
-                "libcom.xiaomi.pluginutils",
-                "libmpbase",
-                "libmorpho_ImageRefinerLite",
-                "libmorpho_ImageRefiner",
-                "libc++",
-                "libc",
-                "libm",
-                "libdl",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
     name: "com.xiaomi.plugin.photosolid",
     owner: "xiaomi",
     strip: {
@@ -301,7 +270,7 @@ cc_prebuilt_library_shared {
                 "libutils",
                 "libcutils",
                 "libcom.xiaomi.pluginutils",
-                "libmorpho_MFNR",
+                "libmorpho_ImageRefiner",
                 "libc++",
                 "libc",
                 "libm",
@@ -407,85 +376,6 @@ cc_prebuilt_library_shared {
 }
 
 cc_prebuilt_library_shared {
-    name: "libanc_single_bokeh",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/libanc_single_bokeh.so",
-            ],
-            shared_libs: [
-                "libdl",
-                "libm",
-                "liblog",
-                "libEGL",
-                "libGLESv3",
-                "libc",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
-    name: "libanc_single_bokeh_rear",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/libanc_single_bokeh_rear.so",
-            ],
-            shared_libs: [
-                "libdl",
-                "libm",
-                "liblog",
-                "libEGL",
-                "libGLESv3",
-                "libc",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
-    name: "libcom.xiaomi.pluginutils",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/libcom.xiaomi.pluginutils.so",
-            ],
-            shared_libs: [
-                "liblog",
-                "libutils",
-                "libcutils",
-                "libc++",
-                "libc",
-                "libm",
-                "libdl",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
     name: "libmialgoengine",
     owner: "xiaomi",
     strip: {
@@ -549,75 +439,6 @@ cc_prebuilt_library_shared {
                 "libc",
                 "libm",
                 "libdl",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
-    name: "libmorpho_ImageRefiner",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/libmorpho_ImageRefiner.so",
-            ],
-            shared_libs: [
-                "liblog",
-                "libdl",
-                "libc",
-                "libm",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
-    name: "libmorpho_ImageRefinerLite",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/libmorpho_ImageRefinerLite.so",
-            ],
-            shared_libs: [
-                "liblog",
-                "libdl",
-                "libc",
-                "libm",
-            ],
-        },
-    },
-    compile_multilib: "64",
-    prefer: true,
-    soc_specific: true,
-}
-
-cc_prebuilt_library_shared {
-    name: "libmpbase",
-    owner: "xiaomi",
-    strip: {
-        none: true,
-    },
-    target: {
-        android_arm64: {
-            srcs: [
-                "proprietary/vendor/lib64/libmpbase.so",
-            ],
-            shared_libs: [
-                "libc",
             ],
         },
     },
