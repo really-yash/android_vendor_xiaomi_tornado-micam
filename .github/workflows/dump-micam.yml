@@ -193,7 +193,7 @@ jobs:
           git lfs install
           GIT_LFS_SKIP_SMUDGE=1 git clone -b lineage-24.0 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$WORK/android/vendor/xiaomi/tornado-micam"
 
-          rm -rf "$WORK/android/vendor/xiaomi/tornado-micam/proprietary"
+          rm -rf "$WORK/android/vendor/xiaomi/tornado-micam/proprietary" "$WORK/android/vendor/xiaomi/tornado-micam/air-micam-vendor.mk"
           cd "$WORK/android/device/xiaomi/tornado-micam"
           ./extract-files.py "$WORK/dump"
 
@@ -202,6 +202,10 @@ jobs:
           test -f Android.bp
           test -f tornado-micam-vendor.mk
           test -f BoardConfigVendor.mk
+
+          # Verify zero duplicate modules against android_vendor_xiaomi_tornado
+          git clone --depth=1 -b lineage-24.0 https://github.com/really-yash/android_vendor_xiaomi_tornado.git "$WORK/vendor_tornado"
+          python3 -c "import os, re, sys; t=set(re.findall(r'name:\s*\"([^\"]+)\"', open(os.environ['WORK']+'/vendor_tornado/Android.bp').read())); m=set(re.findall(r'name:\s*\"([^\"]+)\"', open('Android.bp').read())); dup=sorted(t&m); print('Duplicates:', dup); sys.exit(1 if dup else 0)"
 
           cat << 'EOF' > .gitattributes
           proprietary/system/priv-app/MiuiCamera/MiuiCamera.apk filter=lfs diff=lfs merge=lfs -text
