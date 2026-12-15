@@ -119,8 +119,22 @@ jobs:
             done
             echo "=== Check sig bytes in libcamera_algoup_jni.xiaomi.so ==="
             for f in $(find "$WORK/dump" -type f -iname "libcamera_algoup_jni.xiaomi.so"); do
-              python3 -c "d=open('$f','rb').read(); print('$f -> 08AD40F9:', d.count(bytes.fromhex('08AD40F9')), '08A940F9:', d.count(bytes.fromhex('08A940F9')))"
-              nm -D "$f" | grep -E "BnProducerListener|onBufferDetached" || true
+              python3 -c "d=open('$f','rb').read(); off=d.find(bytes.fromhex('08AD40F9')); print('$f -> count:', d.count(bytes.fromhex('08AD40F9')), 'offset:', hex(off))"
+              nm -D "$f" | grep -E "BnProducerListener|onBufferDetached|RefBase|GraphicBuffer|BufferQueue" || true
+              if [ "$(dirname "$f")" = "/mnt/work/dump/system_ext/lib64" ]; then
+                llvm-objdump -d "$f" | grep -B 12 -A 12 "f940ad08\|ldr.*x8, \[x8, #0x158\]" || true
+              fi
+            done
+            echo "=== Compare air-micam libcamera_algoup_jni ==="
+            git clone --depth=1 -b lineage-23.2 https://github.com/mt6835-devs/android_vendor_xiaomi_air-micam.git "$WORK/air_vmicam"
+            git -C "$WORK/air_vmicam" lfs pull --include="proprietary/system/lib64/libcamera_algoup_jni.xiaomi.so" || true
+            if [ -f "$WORK/air_vmicam/proprietary/system/lib64/libcamera_algoup_jni.xiaomi.so" ]; then
+              llvm-objdump -d "$WORK/air_vmicam/proprietary/system/lib64/libcamera_algoup_jni.xiaomi.so" | grep -B 12 -A 12 "ldr.*x8, \[x8, #0x15" || true
+            fi
+            echo "=== readelf on extra system_ext xiaomi/camera libs ==="
+            for f in $(find "$WORK/dump/system_ext/lib64" -maxdepth 1 -type f \( -iname "*misys*" -o -iname "*cameraopt*" -o -iname "*bgservice*" -o -iname "*mivi*" -o -iname "*campostproc*" -o -iname "*frame*" \)); do
+              echo "--- $f ---"
+              readelf -d "$f" | grep -E "NEEDED|SONAME" || true
             done
           } > "$OUT/elf_info.txt"
 
@@ -130,8 +144,10 @@ jobs:
 
           mkdir -p "$OUT/apk_files"
           {
-            echo "=== mipmap camera icons ==="
-            find "$WORK/apk_dec/res" -iname "*ic_launcher_camera*" | sort
+            echo "=== mipmap camera icons (dy3) ==="
+            find "$WORK/apk_dec/res" -iname "*dy3*" -o -iname "*ic_launcher_camera*" | sort
+            echo "=== loadLibrary / MIVI / Parallel / ImageSaver / jcodec / Y7/d ==="
+            grep -rn "loadLibrary\|LY7/d;->a\|AidlBGService\|BGService\|LocalParallelService\|MIVICaptureManager\|ParallelDataZipper\|RandomAccessFile" "$WORK/apk_dec"/smali* | head -n 160 || true
             echo "=== smali matches: REVIEW / gallery ==="
             grep -rn "com.android.camera.action.REVIEW\|com.miui.gallery" "$WORK/apk_dec"/smali* || true
             echo "=== smali matches: layoutInDisplayCutoutMode / 0x2300 ==="
@@ -144,11 +160,17 @@ jobs:
           cp "$WORK/apk_dec/AndroidManifest.xml" "$OUT/apk_files/"
           for extra in \
             "smali*/te/j.smali" \
+            "smali*/ma/w.smali" \
             "smali*/com/xiaomi/camera/cta/requester/*.smali" \
             "smali*/LW2/b.smali" \
             "smali*/Lu4/c.smali" \
             "smali*/com/xiaomi/camera/imagecodec/impl/VirtualCameraReprocessor.smali" \
-            "smali*/com/android/camera/ActivityBase\$c.smali"; do
+            "smali*/com/android/camera/ActivityBase\$c.smali" \
+            "smali*/com/xiaomi/camera/mivi/*.smali" \
+            "smali*/com/android/camera/LocalParallelService*.smali" \
+            "smali*/com/android/camera/Thumbnail*.smali" \
+            "smali*/com/android/camera/storage/*.smali" \
+            "res/mipmap*/dy3*"; do
             for p in $WORK/apk_dec/$extra; do
               [ -f "$p" ] || continue
               rel="${p#$WORK/apk_dec/}"
