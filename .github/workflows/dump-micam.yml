@@ -8,12 +8,13 @@ on:
         required: true
         default: "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.303.0.WPOINXM/tornado_in_global-ota_full-OS3.0.303.0.WPOINXM-user-16.0-96190d6b4e.zip"
       mode:
-        description: "inspect (diagnostic dump) or extract (run extract-files.py and push)"
+        description: "inspect (full ROM), inspect_apk (fast APK-only), or extract (run extract-files.py and push)"
         required: true
         type: choice
         options:
           - extract
           - inspect
+          - inspect_apk
         default: extract
       dt_branch:
         description: "Branch of really-yash/android_device_xiaomi_tornado-micam"
@@ -43,14 +44,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq aria2 unzip p7zip-full erofs-utils e2fsprogs llvm patchelf binutils openjdk-21-jre-headless file
-          gh release download --repo ssut/payload-dumper-go --pattern '*linux_amd64.tar.gz' --dir /tmp
-          tar -xzf /tmp/payload-dumper-go*linux_amd64.tar.gz -C /tmp
-          sudo install -m755 "$(find /tmp -name payload-dumper-go -type f | head -1)" /usr/local/bin/payload-dumper-go
+          if [ "${{ inputs.mode }}" = "inspect_apk" ]; then
+            sudo apt-get install -y -qq openjdk-21-jre-headless file git-lfs
+          else
+            sudo apt-get install -y -qq aria2 unzip p7zip-full erofs-utils e2fsprogs llvm patchelf binutils openjdk-21-jre-headless file
+            gh release download --repo ssut/payload-dumper-go --pattern '*linux_amd64.tar.gz' --dir /tmp
+            tar -xzf /tmp/payload-dumper-go*linux_amd64.tar.gz -C /tmp
+            sudo install -m755 "$(find /tmp -name payload-dumper-go -type f | head -1)" /usr/local/bin/payload-dumper-go
+          fi
           git config --global user.name "really-yash"
           git config --global user.email "298648678+really-yash@users.noreply.github.com"
 
       - name: Download OTA zip and extract partitions
+        if: ${{ inputs.mode != 'inspect_apk' }}
         run: |
           aria2c -x16 -s16 -k1M --console-log-level=warn --summary-interval=15 \
             -d "$WORK/dl" -o rom.zip "${{ inputs.rom_url }}"
@@ -61,6 +67,7 @@ jobs:
           ls -lh "$WORK/img"
 
       - name: Unpack product, system, system_ext, and vendor images
+        if: ${{ inputs.mode != 'inspect_apk' }}
         run: |
           sudo modprobe erofs || true
           for part in product system system_ext vendor; do
@@ -191,8 +198,59 @@ jobs:
             cp "$p" "$OUT/apk_files/$rel"
           done
 
+      - name: Inspect APK-only capture/gallery/icon classes (inspect_apk mode)
+        if: ${{ inputs.mode == 'inspect_apk' }}
+        run: |
+          git lfs install
+          git clone --depth=1 -b lineage-24.0 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$WORK/vmicam"
+          git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_prebuilts_extract-tools.git "$WORK/prebuilts_ext"
+          APK="$WORK/vmicam/proprietary/system/priv-app/MiuiCamera/MiuiCamera.apk"
+          java -jar "$WORK/prebuilts_ext/common/apktool/apktool.jar" d -f -o "$WORK/apk_dec" "$APK"
+          OUT="$WORK/inspect"
+          mkdir -p "$OUT/apk_files"
+          {
+            echo "=== sc(Z) and gotoGallery callers ==="
+            grep -rn "gotoGallery\|->sc(Z)" "$WORK/apk_dec"/smali* || true
+            echo "=== t8/o g0 callers ==="
+            grep -rn "Lt8/o;->g0:I" "$WORK/apk_dec"/smali* || true
+            echo "=== ReprocessorFactory / HardwareCodec / IspInterface ==="
+            grep -rn "ReprocessorFactory\|HardwareCodecReprocessor\|IspInterfaceReprocessor\|setVirtualCameraIds\|h3()I\|w1()Z" "$WORK/apk_dec"/smali* || true
+            echo "=== k3 and device feature classes ==="
+            find "$WORK/apk_dec"/smali* -path "*/k3/*" -o -name "*ImageSaver*" -o -name "*DeviceFeature*" -o -name "*Reprocessor*" -o -name "*LocalParallelService*" | sort
+            echo "=== ImageSaver/Storage/ParallelProcess callers ==="
+            grep -rn "ImageSaver\|ParallelTaskData\|targetVersion\|isSupportMIVI\|p1()Z\|u0()Z\|r3()Z" "$WORK/apk_dec"/smali* | head -n 120 || true
+            echo "=== colors.xml white check ==="
+            grep -rn 'name="white"' "$WORK/apk_dec/res/values"* || true
+          } > "$OUT/apk_grep.txt"
+
+          for pat in \
+            "smali*/com/xiaomi/camera/imagecodec/*.smali" \
+            "smali*/com/xiaomi/camera/imagecodec/impl/*.smali" \
+            "smali*/k3/*.smali" \
+            "smali*/t8/n.smali" \
+            "smali*/t8/o.smali" \
+            "smali*/t8/q*.smali" \
+            "smali*/i6/c*.smali" \
+            "smali*/com/android/camera/storage/*.smali" \
+            "smali*/com/xiaomi/camera/mivi/mtk/*.smali" \
+            "smali*/com/xiaomi/camera/mivi/qcom/*.smali"; do
+            for p in $WORK/apk_dec/$pat; do
+              [ -f "$p" ] || continue
+              rel="${p#$WORK/apk_dec/}"
+              mkdir -p "$OUT/apk_files/$(dirname "$rel")"
+              cp "$p" "$OUT/apk_files/$rel"
+            done
+          done
+          for p in $(grep -rhoE "$WORK/apk_dec/smali[^:]+" "$OUT/apk_grep.txt" | sort -u | head -n 40); do
+            [ -f "$p" ] || continue
+            rel="${p#$WORK/apk_dec/}"
+            mkdir -p "$OUT/apk_files/$(dirname "$rel")"
+            cp "$p" "$OUT/apk_files/$rel"
+          done
+          ls -la "$WORK/apk_dec/lib/arm64-v8a" > "$OUT/apk_native_libs.txt" 2>/dev/null || true
+
       - name: Upload inspect artifact
-        if: ${{ inputs.mode == 'inspect' }}
+        if: ${{ inputs.mode == 'inspect' || inputs.mode == 'inspect_apk' }}
         uses: actions/upload-artifact@v4
         with:
           name: micam-inspect
