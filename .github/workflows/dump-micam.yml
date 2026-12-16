@@ -21,7 +21,7 @@ on:
           - inspect_apk
         default: extract
       dt_branch:
-        description: "Branch of really-yash/android_device_xiaomi_tornado-micam"
+        description: "Branch of ${{ github.repository_owner }}/android_device_xiaomi_tornado-micam"
         required: true
         default: "lineage-24.0"
 
@@ -109,8 +109,8 @@ jobs:
         if: ${{ inputs.mode == 'inspect' }}
         run: |
           git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_prebuilts_extract-tools.git "$WORK/prebuilts_ext"
-          git clone --depth=1 -b lineage-24.0 https://github.com/really-yash/android_vendor_xiaomi_tornado.git "$WORK/vendor_tornado"
-          git clone --depth=1 -b mist https://github.com/really-yash/android_device_xiaomi_tornado.git "$WORK/dt_tornado"
+          git clone --depth=1 -b lineage-24.0 "https://github.com/${{ github.repository_owner }}/android_vendor_xiaomi_tornado.git" "$WORK/vendor_tornado"
+          git clone --depth=1 -b lineage-24.0 "https://github.com/${{ github.repository_owner }}/android_device_xiaomi_tornado.git" "$WORK/dt_tornado"
 
           OUT="$WORK/inspect"
           {
@@ -276,7 +276,7 @@ jobs:
 
           git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_tools_extract-utils.git "$WORK/android/tools/extract-utils"
           git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_prebuilts_extract-tools.git "$WORK/android/prebuilts/extract-tools"
-          git clone --depth=1 -b "${{ inputs.dt_branch }}" https://github.com/really-yash/android_device_xiaomi_tornado-micam.git "$WORK/android/device/xiaomi/tornado-micam"
+          git clone --depth=1 -b "${{ inputs.dt_branch }}" "https://github.com/${{ github.repository_owner }}/android_device_xiaomi_tornado-micam.git" "$WORK/android/device/xiaomi/tornado-micam"
 
           git lfs install
           GIT_LFS_SKIP_SMUDGE=1 git clone -b lineage-24.0 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$WORK/android/vendor/xiaomi/tornado-micam"
@@ -292,7 +292,7 @@ jobs:
           test -f BoardConfigVendor.mk
 
           # Verify zero duplicate modules against android_vendor_xiaomi_tornado
-          git clone --depth=1 -b lineage-24.0 https://github.com/really-yash/android_vendor_xiaomi_tornado.git "$WORK/vendor_tornado"
+          git clone --depth=1 -b lineage-24.0 "https://github.com/${{ github.repository_owner }}/android_vendor_xiaomi_tornado.git" "$WORK/vendor_tornado"
           python3 -c "import os, re, sys; t=set(re.findall(r'name:\s*\"([^\"]+)\"', open(os.environ['WORK']+'/vendor_tornado/Android.bp').read())); m=set(re.findall(r'name:\s*\"([^\"]+)\"', open('Android.bp').read())); dup=sorted(t&m); print('Duplicates:', dup); sys.exit(1 if dup else 0)"
 
           cat << 'EOF' > .gitattributes
