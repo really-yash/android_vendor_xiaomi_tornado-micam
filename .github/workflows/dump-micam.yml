@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       rom_url:
-        description: "Direct URL to HyperOS recovery OTA zip"
+        description: "Direct URL to HyperOS recovery OTA zip or git firmware dump repo"
         required: true
-        default: "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.303.0.WPOINXM/tornado_in_global-ota_full-OS3.0.303.0.WPOINXM-user-16.0-96190d6b4e.zip"
+        default: "https://gitlab.com/noescape-firmware-dumps/POCO/tornado"
+      dump_branch:
+        description: "Git branch when rom_url is a firmware dump repo"
+        required: true
+        default: "TP1A.220624.014"
       mode:
         description: "inspect (full ROM), inspect_apk (fast APK-only), or extract (run extract-files.py and push)"
         required: true
@@ -55,8 +59,15 @@ jobs:
           git config --global user.name "really-yash"
           git config --global user.email "298648678+really-yash@users.noreply.github.com"
 
+      - name: Clone git firmware dump
+        if: ${{ inputs.mode != 'inspect_apk' && !endsWith(inputs.rom_url, '.zip') }}
+        run: |
+          rm -rf "$WORK/dump"
+          git clone --depth=1 -b "${{ inputs.dump_branch }}" "${{ inputs.rom_url }}" "$WORK/dump"
+          ls -la "$WORK/dump"
+
       - name: Download OTA zip and extract partitions
-        if: ${{ inputs.mode != 'inspect_apk' }}
+        if: ${{ inputs.mode != 'inspect_apk' && endsWith(inputs.rom_url, '.zip') }}
         run: |
           aria2c -x16 -s16 -k1M --console-log-level=warn --summary-interval=15 \
             -d "$WORK/dl" -o rom.zip "${{ inputs.rom_url }}"
@@ -67,7 +78,7 @@ jobs:
           ls -lh "$WORK/img"
 
       - name: Unpack product, system, system_ext, and vendor images
-        if: ${{ inputs.mode != 'inspect_apk' }}
+        if: ${{ inputs.mode != 'inspect_apk' && endsWith(inputs.rom_url, '.zip') }}
         run: |
           sudo modprobe erofs || true
           for part in product system system_ext vendor; do
@@ -155,29 +166,26 @@ jobs:
             find "$WORK/apk_dec/res" -iname "*dy3*" -o -iname "*ic_launcher_camera*" | sort
             echo "=== loadLibrary / MIVI / Parallel / ImageSaver / jcodec / Y7/d ==="
             grep -rn "loadLibrary\|LY7/d;->a\|AidlBGService\|BGService\|LocalParallelService\|MIVICaptureManager\|ParallelDataZipper\|RandomAccessFile" "$WORK/apk_dec"/smali* | head -n 160 || true
-            echo "=== smali matches: REVIEW / gallery ==="
+            echo "=== smali matches: REVIEW / gallery / u0 / CTA / ModDevice ==="
             grep -rn "com.android.camera.action.REVIEW\|com.miui.gallery" "$WORK/apk_dec"/smali* || true
             echo "=== smali matches: layoutInDisplayCutoutMode / 0x2300 ==="
             grep -rn "layoutInDisplayCutoutMode\|0x2300" "$WORK/apk_dec"/smali* || true
             echo "=== smali matches: Camera.smali / CTA / ModDevice / ParallelProcessProvider ==="
-            grep -rn "android.intent.category.APP_GALLERY\|IS_INTERNATIONAL_BUILD\|ro.product.mod_device\|isInternationalBuild\|MiuiSettings\|force_fsg_nav_bar\|openVTCamera\|com.xiaomi.camera.cta" "$WORK/apk_dec"/smali* || true
-            find "$WORK/apk_dec" -iname "Camera.smali" -o -iname "ParallelProcessProvider.smali" -o -iname "VirtualCameraReprocessor.smali" -o -iname "ActivityBase\$c.smali"
+            grep -rn "android.intent.category.APP_GALLERY\|IS_INTERNATIONAL_BUILD\|ro.product.mod_device\|isInternationalBuild\|MiuiSettings\|force_fsg_nav_bar\|openVTCamera\|com.xiaomi.camera.cta\|gotoGallery\|\"is_cta_\"\|MIUI_CTS\|force_fsg" "$WORK/apk_dec"/smali* || true
+            echo "=== smali matches: 0x1700 / getPackageInfo / 0x1004 / u0 ==="
+            grep -rn "const/16.*0x2300\|getWindow()Landroid/view/Window;\|com.miui.gallery" "$WORK/apk_dec"/smali* | head -n 80 || true
+            find "$WORK/apk_dec" -iname "Camera.smali" -o -iname "ParallelProcessProvider.smali" -o -iname "VirtualCameraReprocessor.smali" -o -iname "ActivityBase\$c.smali" -o -iname "b.smali" | grep -E "camera/b\.smali|Camera\.smali|ParallelProcessProvider|ActivityBase"
           } > "$OUT/smali_grep.txt"
 
           cp "$WORK/apk_dec/AndroidManifest.xml" "$OUT/apk_files/"
           for extra in \
-            "smali*/te/j.smali" \
-            "smali*/ma/w.smali" \
             "smali*/com/xiaomi/camera/cta/requester/*.smali" \
-            "smali*/LW2/b.smali" \
-            "smali*/Lu4/c.smali" \
-            "smali*/com/xiaomi/camera/imagecodec/impl/VirtualCameraReprocessor.smali" \
             "smali*/com/android/camera/ActivityBase\$c.smali" \
-            "smali*/com/xiaomi/camera/mivi/*.smali" \
-            "smali*/com/android/camera/LocalParallelService*.smali" \
-            "smali*/com/android/camera/Thumbnail*.smali" \
-            "smali*/com/android/camera/storage/*.smali" \
-            "res/mipmap*/dy3*"; do
+            "smali*/com/android/camera/b.smali" \
+            "smali*/com/android/camera/Camera.smali" \
+            "smali*/com/xiaomi/camera/parallelservice/provider/ParallelProcessProvider.smali" \
+            "res/mipmap*/dy3*" \
+            "res/values*/colors.xml"; do
             for p in $WORK/apk_dec/$extra; do
               [ -f "$p" ] || continue
               rel="${p#$WORK/apk_dec/}"
